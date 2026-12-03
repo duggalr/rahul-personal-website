@@ -6,6 +6,19 @@ import Container from "@/components/Container";
 import PageTop from "@/components/PageTop";
 import { getAllWritings, getWriting, formatDate } from "@/lib/writings";
 
+// "## Setting up a fair test" -> id="setting-up-a-fair-test", so posts can link to their own sections.
+function textOf(node) {
+  if (typeof node === "string" || typeof node === "number") return String(node);
+  if (Array.isArray(node)) return node.map(textOf).join("");
+  return node?.props?.children ? textOf(node.props.children) : "";
+}
+function slugify(children) {
+  return textOf(children).toLowerCase().replace(/[^a-z0-9\s-]/g, "").trim().replace(/\s+/g, "-");
+}
+const mdxComponents = {
+  h2: ({ children }) => <h2 id={slugify(children)}>{children}</h2>,
+};
+
 export function generateStaticParams() {
   return getAllWritings({ includeDrafts: true }).map((post) => ({
     slug: post.slug,
@@ -43,6 +56,7 @@ export default async function WritingPost({ params }) {
           <div className="prose mt-9">
             <MDXRemote
               source={post.content}
+              components={mdxComponents}
               options={{
                 mdxOptions: { remarkPlugins: [[remarkGfm, { singleTilde: false }]] },
               }}

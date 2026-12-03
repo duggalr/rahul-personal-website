@@ -1,0 +1,352 @@
+---
+title: "Teaching speech recognition to understand dysarthric speech (Part 3)"
+date: "2026-12-02"
+summary: "I finally got access to the SAP dataset. Here's what happened next: a model that gets about 9% word error on brand new dysarthric speakers (down from ~15% for Whisper), what personalization adds on top, and why single words are still the hard part."
+draft: false
+---
+
+**TL;DR.** I finally got access to the [Speech Accessibility Project (SAP)](https://speechaccessibilityproject.beckman.illinois.edu/) dataset, about 760 hours of recordings from roughly 900 people with dysarthria. After a few rounds of experiments, my best model (NVIDIA's Parakeet, fine-tuned for 20 passes over the data) gets **9.3% word error rate**<sup>[\[WER\]](#appendix-a-what-word-error-rate-wer-means)</sup> on brand new speakers saying sentences it never heard in training, under the SAP Challenge's official scoring, down from 14.7% for Whisper out of the box. Averaged per person it's 13.6% (down from 26.5%), and for severe speakers it drops from 54% to 29%. Personalizing it to each person's own voice brings it down further (8.6% to 7.7% on the speakers I tested). In this post I walk through all the experiments I ran to get here: what worked, what didn't, and where the model still struggles. Next up: building the actual app and getting it in front of real people with dysarthria. Okay, now that you have some context, let's get into the post!
+
+**In this post:**
+
+1. [A quick recap (and finally, SAP!)](#a-quick-recap-and-finally-sap)
+2. [Setting up a fair test](#setting-up-a-fair-test)
+3. [Establishing a baseline with existing models](#establishing-a-baseline-with-existing-models)
+4. [First fine-tunes, and a memorization problem](#first-fine-tunes-and-a-memorization-problem)
+5. [Training Parakeet further](#training-parakeet-further)
+6. [So how well does the model actually do?](#so-how-well-does-the-model-actually-do)
+7. [The single-word problem](#the-single-word-problem)
+8. [Trying to fix single words](#trying-to-fix-single-words)
+9. [Personalization, round two](#personalization-round-two)
+10. [What's next](#whats-next)
+11. [Appendix A: what word error rate (WER) means](#appendix-a-what-word-error-rate-wer-means)
+12. [Appendix B: a problem I found during training](#appendix-b-a-problem-i-found-during-training)
+
+## A quick recap (and finally, SAP!)
+
+Alright, so if you're new here, you probably want to read [Part 1](https://www.rahulduggal.me/writings/dysarthric-speech-part-1) and [Part 2](https://www.rahulduggal.me/writings/dysarthric-speech-part-2) first. But the TL;DR: I've been working on building an app that takes the slurred or atypical speech of someone with dysarthria and turns it into clear, understandable speech, ideally in their own voice. The foundation for all of that is a speech recognition model that can actually *understand* dysarthric speech, and that's the part I've been working on.
+
+Parts 1 and 2 were really just me running experiments on the TORGO dataset, since that was all I had access to at the time. Now, however, I've finally gotten access to the [Speech Accessibility Project (SAP)](https://speechaccessibilityproject.beckman.illinois.edu/) dataset! 🎉 Below you'll see the experiments I've run since then and the progress I've made. We're getting a lot closer now!
+
+First, a bit about SAP. It's run by the University of Illinois. The release I'm using has about **760 hours of recordings from roughly 900 people** with Parkinson's, ALS, cerebral palsy, Down syndrome, and stroke.
+
+Each person records four kinds of material:
+
+- **Voice-assistant commands**, like "set a timer for ten minutes" (about 74% of all the clips)
+- **Full sentences**
+- **Answers to open-ended questions**, which is basically free conversation
+- **Isolated single words** from a word list
+
+Below, I walk through the experiments I ran and how I trained a speech recognition model that, on brand new speakers saying sentences it never heard in training, gets a **9.3% word error rate**<sup>[\[WER\]](#appendix-a-what-word-error-rate-wer-means)</sup> under the SAP Challenge's official scoring (down from 14.7% for Whisper out of the box).
+
+I also show what happens when you personalize that model to each person on top (on the 15 speakers I tested, it goes from 8.6% to 7.7%), and at the end I talk about the next steps I'm taking with this project.
+
+## Setting up a fair test
+
+Let's start by exploring the SAP dataset. A typical speaker in SAP has around 430 recordings, mostly voice-assistant commands, plus a few dozen answers to open-ended questions, and for some people, full sentences and single words. Each recording comes with a human-written transcript of exactly what was said. I can't share real recordings or transcripts here (SAP's data is private), but here's a made-up example of what two speakers' data looks like, in the same style:
+
+| | Speaker A (Parkinson's, mild) | Speaker B (cerebral palsy) |
+|---|---|---|
+| command | "Turn on the living room lights" | "Turn on the living room lights" |
+| command | "What time does the pharmacy close?" | "Play some jazz music" |
+| full sentence | "The old bridge was painted bright red last spring." | "She packed a sandwich and walked to the park." |
+| open question | *Tell us about your favorite meal.* "Probably my mom's lasagna, she makes it every..." | *What did you do last weekend?* "Um, I went to my nephew's soccer game and..." |
+| single word | "breakfast" | "umbrella" |
+
+*(Illustrative examples, not real SAP data.)*
+
+Notice the first row: both speakers said the exact same command. That's not a coincidence, and it's the one thing about SAP you really have to be careful with. 
+
+One thing to note: SAP has only about **1,500 distinct voice-assistant commands**, spread across more than 250,000 recordings. There are quite a bit of repeated commands said by the different speakers.
+
+So picture "Turn on the living room lights" said by hundreds of speakers. If some of them are in training and one of them is in the test set, the model can get the test clip right just by having memorized that sentence, without really understanding *that* person's speech. And this isn't a corner case: in SAP's own test set, **77% of the command recordings are sentences that also appear in training**. Thus, when I evaluate the models below, I only score test recordings whose sentence never appears anywhere in training (17,190 of them), trying to remove any bias from the already seen training examples.
+
+I split the data into three groups of people:
+
+- **Training:** 715 speakers (about 545 hours). This is what the model learns from.
+- **Validation:** 60 other speakers. I use these to keep an eye on training and to pick the best version of a model.
+- **Test:** SAP's own held-out set of 124 speakers. The model never trains on them. They're only for the final numbers.
+
+Evaluation Criteria for each model:
+
+| what | why it's there |
+|---|---|
+| WER on new sentences, averaged per person | the headline: every speaker counts equally, and it's broken down by severity (mild, moderate, severe) |
+| WER under the SAP Challenge's official scoring | pools all the words together with the challenge's own text clean-up, so I can compare against the leaderboard |
+| TORGO | a completely different dysarthric dataset, to check the gains aren't just specific to SAP |
+| typical speech | people without dysarthria, to make sure the model hasn't gotten worse at ordinary speech |
+| background noise | the same clips with café, street, and kitchen noise mixed in |
+| "memorized" | how often the model outputs a *different* sentence from training instead of what was actually said (more on this one soon) |
+
+A quick note on the two WER numbers, since they come up a lot. The per-person average treats everyone equally, so a few people with severe dysarthria pull it up. The challenge scoring pools every word, so people who recorded more, who are mostly mild, count for more. For an accessibility tool I care most about the per-person number, because it doesn't let the hardest cases hide behind the easy ones. But I report both, so the results can be compared with everyone else's.
+
+One caveat: only 52 of the 124 test speakers have a clinician's severity rating (35 mild, 12 moderate, and just 5 severe), so the severe numbers are based on very few people and are a bit noisy.
+
+## Establishing a baseline with existing models
+
+Before training anything, I wanted to see where things stand today. So I took four existing open-source speech recognition models and ran them on the SAP test set with no fine-tuning at all.
+
+- **[Whisper large-v3](https://huggingface.co/openai/whisper-large-v3)** from OpenAI
+- **[Parakeet-TDT 1.1B](https://huggingface.co/nvidia/parakeet-tdt-1.1b)** from NVIDIA
+- **[Qwen3-ASR 1.7B](https://huggingface.co/Qwen/Qwen3-ASR-1.7B)** from Alibaba
+- **[A smaller Parakeet model](https://huggingface.co/dys-asr/parakeet-ctc-0.6b-sapc2) someone had already fine-tuned on SAP** and released publicly
+
+Here's how they did (WER, lower is better):
+
+| model (no training) | SAP new sentences | severe speakers | TORGO sentences | TORGO single words | typical speech |
+|---|---|---|---|---|---|
+| Whisper large-v3 | 26.5 | 54.3 | 31.3 | 82.3 | 1.5 |
+| Parakeet-TDT 1.1B | 25.7 | 53.4 | 31.4 | 82.0 | 1.9 |
+| Qwen3-ASR 1.7B | 23.2 | 50.7 | 32.1 | 69.5 | 1.5 |
+| public SAP-trained Parakeet | 24.3 | 53.6 | 38.2 | 74.0 | 9.0 |
+
+Every model is basically perfect on typical speech (around 1.5-2% of words wrong) and falls apart on dysarthric speech, getting more than half the words wrong for severe speakers.
+
+It also varies a lot by condition. For Whisper, it's roughly:
+
+- Parkinson's: ~11%
+- ALS: ~21%
+- stroke: ~32%
+- Down syndrome: ~39%
+- cerebral palsy: ~43%
+
+## First fine-tunes, and a memorization problem
+
+With the baseline in hand, I started fine-tuning. The first thing I tried was Whisper with LoRA, a lightweight fine-tuning method that trains a small add-on on top of the model while leaving the original model frozen. I trained it on all of the SAP training data for one pass.
+
+On SAP, it worked really well:
+
+- WER on new sentences went from 26.5% to **16.3%**
+- severe speakers went from 54% to 34%
+
+But two warning signs showed up.
+
+First, **it got slightly *worse* on TORGO** (31.3% to 32.5%). So whatever it was learning from SAP wasn't carrying over that well to other recordings of dysarthric speech.
+
+Second, **it started "hearing" sentences from its training data.** On 3.7% of the test clips (and 11.7% for severe speakers), instead of transcribing what the person actually said, it wrote down a completely *different* sentence that it had seen during training. Something like this:
+
+| | |
+|---|---|
+| what the person said | "Can you tell me how far the airport is?" |
+| what the model wrote | "Set a reminder for my doctor's appointment" |
+
+*(Illustrative example.)*
+
+This makes sense when you think about it. The model heard some of those voice-assistant commands hundreds of times during training, so when the audio is hard to understand, it falls back on a sentence it knows really well. That's a bad failure mode for an accessibility tool, because the output looks confident and fluent, but it's not what the person said at all.
+
+### Attempt 1: cap the repeated sentences
+
+My first idea was to stop any single sentence from dominating, so I capped every prompt at 30 recordings and threw away the rest. Memorization dropped by half (3.7% to 1.7%), but the overall accuracy got worse, especially for severe speakers (34% to 39%). Throwing away data was not the optimal approach and not something I wanted to do either since we need more data.
+
+### Attempt 2: let's try other base models
+
+So then I wondered if the problem was the base model itself. I trained three different models with the exact same data and the same training budget: Whisper with LoRA again, plus a full fine-tune (where every part of the model gets trained, not just a small add-on) of both Qwen3-ASR and Parakeet.
+
+| model | SAP new sentences | severe | TORGO sentences | typical speech | memorized |
+|---|---|---|---|---|---|
+| Whisper + LoRA | 16.3 | 34.3 | 32.5 | 2.0 | 3.7% |
+| Qwen3-ASR, full fine-tune | 16.0 | 38.2 | 31.0 | 2.1 | 1.8% |
+| Parakeet, full fine-tune | 16.0 | 34.7 | **26.5** | **1.6** | **0.6%** |
+
+On SAP, all three basically tie at around 16%. But Parakeet was the only one that clearly got better on TORGO (31.4% to 26.5%), it was the best on typical speech, and it barely memorized anything (0.6%). In other words, it was the one actually learning dysarthric speech rather than SAP's sentences, so that's the model I decided to build on. (Later I also gave Whisper a second chance with a full fine-tune instead of LoRA. It still landed at 16% on SAP, and memorized about 6x more than Parakeet.)
+
+## Training Parakeet further
+
+So at this point I had Parakeet at 16% after one pass over the data. The question was how to push it further.
+
+In the [2025 SAP Challenge](https://arxiv.org/abs/2507.22047), the top team [published a paper](https://www.isca-archive.org/interspeech_2025/takahashi25_interspeech.html) describing how they got down to 8.1% WER on the challenge's test set, and they had also fine-tuned Parakeet. Their paper helped me figure out where to take things next, particularly around how long to train and how to keep a model from memorizing when you train it for that long. Here's what changed compared to my first Parakeet run:
+
+| | first Parakeet run | new run |
+|---|---|---|
+| passes over the data | 1 | **20** |
+| longest clip kept | 30 seconds | 45 seconds |
+| speed changes | none | every clip played at a random 0.9x-1.1x speed, every time |
+| SpecAugment (masking) | default | stronger |
+| final model | the last checkpoint | **an average of the 4 best checkpoints** |
+
+Remember those repeated sentences we saw when exploring the SAP dataset? My worry going in was that if you just run 20 passes over that data, the model would end up memorizing the recordings rather than actually learning to understand the speech. That's where the speed changes and SpecAugment come in (I briefly played around with both back in [Part 2](https://www.rahulduggal.me/writings/dysarthric-speech-part-2)). The idea is that every time the model sees a clip, it's played at a slightly different speed with different little chunks of the audio masked out, so it never hears exactly the same thing twice. And averaging the best few checkpoints at the end should smooth out the quirks of any single one.
+
+This was by far the most expensive run so far: about 22 hours on 8 A100 GPUs, roughly **$600**.
+
+### The headline result
+
+![Word error on brand new SAP speakers, by model](/images/blog/fig_p3_results.png)
+
+After 20 passes, Parakeet gets **13.6%** WER on new SAP sentences averaged per person (**9.3%** under the challenge's scoring), down from 16% after one pass and 26.5% for Whisper out of the box.
+
+## So how well does the model actually do?
+
+**Across the board**, the 20-pass model is the best so far on basically everything:
+
+| | Whisper (out of the box) | Parakeet, 1 pass | Parakeet, 20 passes |
+|---|---|---|---|
+| SAP new sentences (per person) | 26.5 | 16.0 | **13.6** |
+| SAP new sentences (challenge scoring) | 14.7 | 10.7 | **9.3** |
+| mild | 11.0 | 6.5 | **5.6** |
+| moderate | 31.6 | 17.9 | **14.5** |
+| severe | 54.3 | 34.7 | **28.7** |
+| TORGO sentences | 31.3 | 26.5 | **24.4** |
+| typical speech | 1.5 | 1.6 | 1.6 |
+
+Another way to look at it: **69 of the 124 test speakers are now under 10% error**, compared to 49 with Whisper.
+
+**By condition**, the error drops sharply for everyone, with ALS speakers now under 10% on average:
+
+![Word error by condition: Whisper vs 20-pass Parakeet](/images/blog/fig_p3_by_condition.png)
+
+**Outside of SAP**, a few things I really liked:
+
+- **The gains carry over to TORGO**, a completely different dataset, so it's not just learning SAP.
+- **Typical speech didn't get any worse**, so it's not trading off ordinary speech for dysarthric speech.
+- **It holds up much better in noise.** With loud background noise mixed in (café, street, kitchen), the first Parakeet run went from 15.7% to 21.3%, while this one only went from 13.6% to 17.7%. The speed changes and masking seem to make it more robust in general. This would be an interesting direction for me to further explore.
+
+**By type of speech**, something interesting shows up:
+
+| | commands | full sentences | conversation | single words |
+|---|---|---|---|---|
+| WER | 12.2 | 5.0 | 8.4 | **70.5** |
+
+Full sentences and conversation are now at 5-9%, which is really good. Single words, though, are still wrong 70% of the time.
+
+**What the mistakes actually look like.** I built a little viewer to listen to clips and compare what was said with what the model wrote, and going through it, most of the remaining errors on sentences fall into a few buckets (illustrative examples in the same style, not real SAP data):
+
+| type of mistake | what was said | what the model wrote |
+|---|---|---|
+| names and unusual words | "I'm reading a book by Jane Austen" | "I'm reading a book by **jean often**" |
+| dropped short words | "I **can't** find my keys anywhere" | "I find my keys anywhere" |
+| small grammar words | "we drove to **her** cabin up north" | "we drove to **a** cabin up north" |
+| similar-sounding word | "the **alarm** is too loud" | "the **arm** is too loud" |
+
+Honestly, a lot of these are the kinds of mistakes a person might make too, especially names the model has never heard. But the single-word number is a different story, so let's dig into that.
+
+## The single-word problem
+
+Why is the model so bad at single words when it's pretty good at sentences? I dug into every single-word clip in the test set to find out. (One caveat up front: only 13 of the 124 test speakers recorded single words, so these numbers come from a small group of people.)
+
+Here's what the model does when someone says a single word:
+
+![What the model does when someone says a single word](/images/blog/fig_single_words.png)
+
+My first guesses were wrong. I assumed the clips were too short, or that the model was adding extra words, or that the transcripts were messy. None of that seemed to be what was happening. The clips are actually 1.5 to 8 seconds long (people pause before and after the word), the model almost never adds words around the right one, and the labels are fine. The real problem is that **it writes down a completely different word**.
+
+And the interesting part is *which* word. About half of the wrong guesses are phrases from voice-assistant commands. Something like this:
+
+| what the person said | what the model wrote |
+|---|---|
+| "umbrella" | "play music" |
+| "breakfast" | "what time is it" |
+| "lantern" | "turn on the lights" |
+
+*(Illustrative examples.)*
+
+This goes back to that thing we saw when exploring SAP: about 74% of the training data is voice-assistant commands, and only around 3% is single words. The model hears each of those commands something like 160 times per training pass. So when a single word comes in and it isn't sure what it heard, it falls back on what it knows best, which is commands. You can also see this with rare words: words that never showed up anywhere in training are right only 31% of the time, compared to 52-64% for common words.
+
+Context matters a lot too. In a sentence, the surrounding words help the model figure out a word it isn't sure about. A single word has no context at all. Speakers who are at around 10% error on sentences only get 24-41% of their isolated words right.
+
+There's one encouraging bit, though. The model usually *knows* when it's unsure. I measured how confident it is in each word it writes, and for single words, it was highly confident in only about 1 out of 10 of its wrong guesses. So even when it can't get the word right, it can often tell that it might be wrong, which could be really useful for the app I'm building (more on that at the end).
+
+## Trying to fix single words
+
+The obvious fix is to give the model a lot more single-word practice. The problem is that SAP only has about 7,900 single-word recordings, from 97 people, covering around 2,600 different words.
+
+So I came up with a way to make more, using real dysarthric speech. Every sentence in SAP is a bunch of single words strung together, so if you know exactly where each word starts and ends in the audio, you can cut them out. There's a technique for this called **forced alignment**: you give a model the audio *and* the transcript, and it works out the timing of each word, something like:
+
+| word | turn | off | the | kitchen | lights |
+|---|---|---|---|---|---|
+| time (seconds) | 0.42-0.71 | 0.71-1.05 | 1.05-1.18 | 1.30-1.92 | 1.92-2.60 |
+
+*(Illustrative example.)*
+
+It took a couple of tries to get right. My first aligner only marked a tiny sliver of each word (most "words" came out 80 milliseconds long), so I switched to a different one that works letter by letter, built a little page to listen to the cuts and check them by ear, and only kept the cuts the aligner was confident about. Running it over all of SAP's training data gave me:
+
+| | single-word recordings in SAP | words cut from sentences |
+|---|---|---|
+| recordings | ~7,900 | **~747,000** |
+| distinct words | ~2,600 | **~20,000** |
+| speakers | 97 | **705** |
+
+Then I continued training the 20-pass model for two more passes on a rebalanced mix: more single words (the original ones plus a sample of the cut-out words), and fewer copies of each voice-assistant command, so commands went from about 75% of what the model sees to about 35%.
+
+The results were... mixed. Sentences stayed exactly where they were, which was good (rebalancing didn't break anything). The model's guesses got *closer*: it invented whole phrases less often, picked similar-sounding words more often, and got a bit better on TORGO's single words (58% to 55%). But the number I actually cared about, the share of single words it gets exactly right on SAP, barely moved (about 45%).
+
+Fixing this is still an open problem, and I'll keep trying more experiments here. But stepping back, the model we have now trained is in a pretty respectable place for sentences and conversation, and the thing most likely to help a real user, is learning from that person's own voice. Which brings us to personalization.
+
+## Personalization, round two
+
+This is the part I'm most excited about, because it's what the app would actually do: one strong general model for everyone, plus a small personal add-on trained on each user's own voice.
+
+**The setup.** I picked 15 speakers from the SAP test set who had enough recordings (380+) to split. For each person, I set aside about 100 of their recordings as a test set, using sentences their personal add-on would never train on. Then I trained their add-on on 10, 30, 50, 100, 250, or all (~300) of their other recordings, to see how much data it takes before personalization pays off.
+
+I tried three kinds of personal add-on:
+
+- **Full fine-tune:** every part of the model gets adjusted for the person. This is the most powerful, but it means storing a full copy of the model (about 4 GB) for every single user.
+- **Small adapter:** a tiny add-on (about 20 MB) that only adjusts how the model processes the sound.
+- **LoRA:** small adjustments spread across the whole model, including the part that predicts which word comes next (about 100 MB per user).
+
+Here's the average error for those 15 people, by how many of their recordings were used:
+
+| recordings of the person | 0 (no personalization) | 10 | 30 | 50 | 100 | 250 | all (~300) |
+|---|---|---|---|---|---|---|---|
+| Whisper + personalization (for comparison) | 10.8 | 12.4 | 10.3 | 10.0 | 9.5 | 9.2 | 8.7 |
+| 20-pass Parakeet + full fine-tune | 8.6 | 9.2 | 8.8 | **8.4** | **8.3** | **8.0** | **7.7** |
+| 20-pass Parakeet + small adapter | 8.6 | 10.7 | 11.0 | 9.5 | 9.2 | 8.9 | 8.4 |
+| 20-pass Parakeet + LoRA | 8.6 | **8.6** | 9.1 | 9.2 | 8.8 | 8.4 | 8.2 |
+
+![How much personalization helps, by number of recordings](/images/blog/fig_personalization.png)
+
+A few things jumped out at me:
+
+- **Personalization still helps on top of that**, getting the average down to **7.7%** with a full fine-tune. It helped 12 of the 15 people, and the biggest gains were for the hardest speakers: one stroke survivor went from 25% to 20%, and a person with cerebral palsy went from 13% to 10%. Mild speakers were already at 1-2%, so there wasn't much room left for them.
+- **It takes some recordings before it pays off.** With only 10 recordings, most methods actually made things slightly worse. Things start helping from around 50 recordings, and keep improving all the way to 300.
+- **LoRA is the safest with very few recordings** (it didn't hurt at all with just 10), but it doesn't get as far as the full fine-tune with more data (8.2% vs 7.7%). I also tried a more aggressive version of LoRA (a higher learning rate), but that made things worse for most people: it seems to over-learn each person's handful of recordings.
+
+## What's next
+
+There's a lot I'm excited to keep working on. Here's what's next on my plate:
+
+**1. Using the model's confidence: "did you say X?"** One of the most promising things I found recently is that the model's confidence in each word is a really good signal of whether it got that word right:
+
+| how confident the model was in a word | how often that word was wrong |
+|---|---|
+| very confident (above 0.97) | ~4% |
+| somewhat unsure (0.7-0.9) | ~36% |
+| very unsure (below 0.5) | ~80-90% |
+
+**2. Making personalization small enough to actually ship.** Right now the best personalization means a full 4 GB copy of the model for every user, which doesn't scale. So I'm working on getting the same quality out of a small personal file, starting with the LoRA experiments above.
+
+**3. Focusing on the most severe speakers.** People with severe dysarthria still sit at 30-60% error, they gain the least from personalization, and they're the least represented in the data. They're also the people who stand to benefit the most from a tool like this, so I want to put more focus here.
+
+**4. Building the app!** I'm starting development of the app now, with the goal of getting it in front of real people with dysarthria as soon as possible. Everything in this post is in service of that, and honestly, the feedback from real users is going to be way more valuable than any number on a test set.
+
+**5. Talking to the people this is for.** I'm continuing to connect with speech-language pathologists and people living with dysarthria, to understand what matters most day to day and what "good enough" actually looks like.
+
+**6. Testing beyond SAP.** I'd like to test on more outside data (beyond TORGO), so I can be more confident the model works on recordings that look nothing like SAP's.
+
+This was a big one, and it's honestly been really fun. We've gone from "today's models basically can't understand severe dysarthria" to a model that gets most sentences right for most people, and the path to an actual app is a lot clearer now. More soon!
+
+p.s. if you are working on this problem or something adjacent, I am always open to chatting! Feel free to send me an [email](mailto:duggalr42@gmail.com)!
+
+*Thanks to the [Speech Accessibility Project](https://speechaccessibilityproject.beckman.illinois.edu/) at the University of Illinois for making their dataset available. No SAP recordings or transcripts appear in this post; all examples are illustrative.*
+
+---
+
+## Appendix A: what word error rate (WER) means
+
+Word error rate is the standard way to score speech recognition. You line up what the model wrote against what the person actually said, and count the words it got wrong:
+
+- **Substitutions**: a word replaced by a different one
+- **Deletions**: a word the model missed
+- **Insertions**: an extra word the model added
+
+Add those up and divide by the number of words the person actually said. Lower is better, and 0% means a perfect transcript.
+
+For example, say someone says "set a timer for ten minutes" (6 words) and the model writes "set timer for tan minutes now":
+
+| | |
+|---|---|
+| Said | set **a** timer for **ten** minutes |
+| Model wrote | set timer for **tan** minutes **now** |
+
+That's one deletion ("a"), one substitution ("ten" became "tan"), and one insertion ("now"). Three errors over six words is a **50% word error rate**.
+
+It's the standard measure because it's simple, it works the same way for any model, and almost every speech recognition paper and benchmark reports it.
