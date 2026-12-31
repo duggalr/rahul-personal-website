@@ -8,7 +8,7 @@ export default function SayraIntro({ lead }) {
   return (
     <>
       <p>
-        {lead} I&apos;m focused on building{" "}
+        {lead} I&apos;m focused on growing{" "}
         <a
           href="https://www.sayra.dev"
           target="_blank"
@@ -30,7 +30,16 @@ export default function SayraIntro({ lead }) {
         <a href="mailto:duggalr42@gmail.com" className={linkClass}>
           email me
         </a>{" "}
-        if you work in this space.
+        if you work in this space. You can see a{" "}
+        <a
+          href="https://www.youtube.com/watch?v=NS3908c99IM"
+          target="_blank"
+          rel="noopener noreferrer"
+          className={linkClass}
+        >
+          demo of the app here
+        </a>
+        .
       </p>
     </>
   );

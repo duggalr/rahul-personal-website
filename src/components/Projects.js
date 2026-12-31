@@ -1,3 +1,4 @@
+import Image from "next/image";
 import Link from "next/link";
 
 const linkClass =
@@ -7,16 +8,22 @@ const linkClass =
 const projects = [
   {
     title: "Sayra",
+    icon: "/images/projects/sayra.png",
     site: "https://www.sayra.dev",
     blurb:
       "Turns the slurred speech of people with dysarthria into clear speech. In public beta on iPhone and iPad.",
     links: [
       { label: "demo video", href: "https://www.youtube.com/shorts/GviYBIRuqXI" },
       { label: "research", href: "/writings/dysarthric-speech-part-3" },
+      {
+        label: "App Store",
+        href: "https://apps.apple.com/us/app/sayra-speech/id6845903233",
+      },
     ],
   },
   {
     title: "PoolShark",
+    icon: "/images/projects/poolshark.svg",
     site: "https://www.poolshark.app",
     blurb:
       "I trained an AI that taught itself to play 9-ball at a professional level.",
@@ -26,18 +33,22 @@ const projects = [
   },
   {
     title: "Halfcourt AI",
+    icon: "/images/projects/halfcourt.svg",
     site: "https://halfcourtai.app",
     blurb:
       "A 3D basketball game like NBA 2K, but you can talk to the players in real time. Call for screens and set up plays with your teammates by voice, while your opponents trash talk you.",
   },
   {
     title: "Joygram",
+    icon: "/images/projects/joygram.png",
     site: "https://www.joygram.io",
     blurb:
       "Free digital cards that open like a gift. About 3,000 daily active users, and more than 100,000 cards made in its first six months.",
+    links: [{ label: "tiktok", href: "https://www.tiktok.com/@joygram.io" }],
   },
   {
     title: "Subtle",
+    icon: "/images/projects/subtle.jpg",
     site: "https://subtlewears.co",
     blurb:
       "A clothing brand, and where I make short films and document my journey.",
@@ -72,16 +83,24 @@ function SmartLink({ href, className, children, ...rest }) {
   );
 }
 
-function Project({ title, blurb, site, links = [] }) {
+function Project({ title, icon, blurb, site, links = [] }) {
   return (
     <li>
       <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
         <h3 className="text-[17px] font-medium text-foreground">
+          <Image
+            src={icon}
+            alt=""
+            width={22}
+            height={22}
+            unoptimized
+            className="mr-2.5 inline-block h-[22px] w-[22px] rounded-[5px] align-[-5px]"
+          />
           <SmartLink href={site} className={linkClass}>
             {title}
           </SmartLink>
         </h3>
-        <div className="flex shrink-0 gap-4 text-[15px] text-muted">
+        <div className="flex flex-wrap gap-x-4 gap-y-2 text-[15px] text-muted">
           {links.map((link) => (
             <SmartLink
               key={link.label}
