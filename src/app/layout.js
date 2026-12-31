@@ -16,11 +16,11 @@ export const metadata = {
     template: "%s · Rahul Duggal",
   },
   description:
-    "Rahul Duggal, a researcher building an app that translates the slurred speech of people with dysarthria into clear, understandable speech. Also built Joygram and PoolShark.",
+    "Rahul Duggal, a software engineer building Sayra, an app that turns the slurred speech of people with dysarthria into clear, understandable speech. Also built Joygram and PoolShark.",
   openGraph: {
     title: "Rahul Duggal",
     description:
-      "A researcher building an app that translates the slurred speech of people with dysarthria into clear, understandable speech. Also built Joygram and PoolShark.",
+      "A software engineer building Sayra, an app that turns the slurred speech of people with dysarthria into clear, understandable speech. Also built Joygram and PoolShark.",
     type: "website",
   },
 };

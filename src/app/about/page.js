@@ -3,34 +3,15 @@ import { FaGithub } from "react-icons/fa6";
 import Container from "@/components/Container";
 import PageTop from "@/components/PageTop";
 import Nav from "@/components/Nav";
+import Projects from "@/components/Projects";
+import SayraIntro from "@/components/SayraIntro";
 import Socials from "@/components/Socials";
 
 export const metadata = {
   title: "About",
 };
 
-const projects = [
-  {
-    title: "Dysarthria speech translation",
-    href: null,
-    github: null,
-    blurb:
-      "My primary research focus right now: an app that translates the slurred speech of people with dysarthria into clear, understandable speech.",
-  },
-  {
-    title: "Joygram",
-    href: "https://www.joygram.io",
-    github: null,
-    blurb:
-      "A side project that's quietly taken off, with 10-15 cards made every day and no marketing.",
-  },
-  {
-    title: "PoolShark",
-    href: "https://www.youtube.com/watch?v=2B5g7iU7ulU",
-    github: null,
-    blurb:
-      "A reinforcement-learning agent that learned to play 9-ball at a professional level, including spin, position play, safeties, and kicks. Built in 6 weeks with an AlphaGo-style approach (value/policy networks + MCTS, trained via self-play). Now co-writing a paper with researchers at Cornell.",
-  },
+const olderProjects = [
   {
     title: "Companion AI",
     href: "https://www.youtube.com/watch?v=4Plt_sh_cIg",
@@ -69,20 +50,26 @@ const projects = [
 export default function About() {
   return (
     <main className="min-h-screen pt-20 pb-24">
-      <Container>
+      <Container wide>
         <PageTop />
 
         <div className="mt-8 space-y-5 text-[17px] leading-8 text-[#3a3a3a]">
           <p>
             I&apos;m Rahul, a Software Engineer at <a href="https://www.lambda.ai" target="_blank" rel="noopener noreferrer" className="underline decoration-[#cfcac4] underline-offset-[3px] transition-colors hover:decoration-foreground">Lambda AI</a>. I went to school at UofT from 2016 to 2019 but ended up taking a gap year in 2019 to study CS on my own, primarily from MIT OCW and textbooks.
-            <br/><br/>
+          </p>
+          <p>
             Since then, I&apos;ve done various internships and full-time SWE roles at various YC startups, and currently I am a SWE at Lambda AI.
-            <br/><br/>
+          </p>
+          <p>
             Outside of work, I spend a lot of my time building various side projects, from cryptography to reinforcement learning to AI tutoring to now, dysarthria speech translation.
             I like working on technically challenging problems that ideally can have a large impact on humanity.
-            <br/><br/>
-            At the moment, I am primarily focused on building an app that translates the slurred speech of people with dysarthria into clear, understandable speech. It&apos;s been a lot of fun and I post updates on my blog <Link href="/writings" className="underline decoration-[#cfcac4] underline-offset-[3px] transition-colors hover:decoration-foreground">here</Link>.
-            <br/><br/>
+          </p>
+          <SayraIntro lead="Right now" />
+          <p>
+            It&apos;s been a lot of fun, and I post updates on{" "}
+            <Link href="/writings" className="underline decoration-[#cfcac4] underline-offset-[3px] transition-colors hover:decoration-foreground">my blog</Link>.
+          </p>
+          <p>
             I also make motivational videos on{" "}
             <a
               href="https://www.tiktok.com/@duggalr42"
@@ -92,16 +79,18 @@ export default function About() {
             >
               TikTok
             </a>{" "}
-            videos in my spare time. 😊
+            in my spare time. 😊
           </p>
         </div>
 
-        <h2 className="mt-10 text-[13px] font-bold uppercase tracking-[0.12em] text-foreground">
-          A few recent projects
+        <Projects />
+
+        <h2 id="projects" className="mt-14 scroll-mt-8 text-[13px] font-bold uppercase tracking-[0.12em] text-foreground">
+          More projects
         </h2>
 
-        <ul className="mt-7 space-y-9">
-          {projects.map((project) => (
+        <ul className="mt-7 space-y-8">
+          {olderProjects.map((project) => (
             <li key={project.title}>
               <div className="flex items-center justify-between gap-4">
                 {project.href ? (
