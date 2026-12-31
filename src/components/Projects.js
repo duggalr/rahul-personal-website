@@ -19,7 +19,7 @@ const projects = [
     title: "PoolShark",
     site: "https://www.poolshark.app",
     blurb:
-      "An AI that taught itself to play 9-ball at a professional level. Now co-writing a paper on it with researchers at Cornell.",
+      "I trained an AI that taught itself to play 9-ball at a professional level.",
     links: [
       { label: "demo video", href: "https://www.youtube.com/watch?v=2B5g7iU7ulU" },
     ],
