@@ -23,7 +23,7 @@ export default function SayraIntro({ lead }) {
       <p>
         I&apos;m talking to speech-language pathologists, and starting
         real-world testing with clinics in January 2027. You can{" "}
-        <Link href="/writings/dysarthric-speech-part-3" className={linkClass}>
+        <Link href="/writings/dysarthric-speech-part-4" className={linkClass}>
           read about the research
         </Link>
         , or{" "}

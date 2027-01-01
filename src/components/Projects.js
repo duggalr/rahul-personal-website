@@ -14,7 +14,7 @@ const projects = [
       "Turns the slurred speech of people with dysarthria into clear speech. In public beta on iPhone and iPad.",
     links: [
       { label: "demo video", href: "https://www.youtube.com/shorts/GviYBIRuqXI" },
-      { label: "research", href: "/writings/dysarthric-speech-part-3" },
+      { label: "research", href: "/writings/dysarthric-speech-part-4" },
       {
         label: "App Store",
         href: "https://apps.apple.com/us/app/sayra-speech/id6845903233",

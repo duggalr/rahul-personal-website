@@ -1,0 +1,161 @@
+---
+title: "Teaching speech recognition to understand dysarthric speech (Part 4)"
+date: "2026-12-31"
+summary: "My best model did great on research recordings, and then did no better than Whisper on real-world videos. Here's how I got to M2, which cuts that real-world error by about a third, and the app it now powers: Sayra, live on the App Store."
+draft: false
+---
+
+**TL;DR.** [Sayra is now live on the App Store!](https://apps.apple.com/us/app/sayra-speech/id6845903233) 🎉 It's an app for iPhone and iPad that turns dysarthric speech into clear text and speech, and it runs on M2, the model this post is about. In [Part 3](https://www.rahulduggal.me/writings/dysarthric-speech-part-3), my best model did really well on research recordings. Then I tested it on real-world videos from YouTube, and it was no better than Whisper out of the box (14.5% vs 13.9% word error rate<sup>[\[WER\]](https://www.rahulduggal.me/writings/dysarthric-speech-part-3#appendix-a-what-word-error-rate-wer-means)</sup>). After a few more rounds of experiments, M2 brings that down to **9.4%**, on 65 people it never heard in training. In this post I walk through how I got there: what worked, what didn't, and where it still struggles. Here's [a video of the app on real dysarthric speech](https://www.youtube.com/watch?v=NS3908c99IM).
+
+**I'm starting real-world testing with clinics in January.** If you're an SLP, clinic or researcher in this space, or someone living with dysarthria, try the app and email me at [rahul@sayra.dev](mailto:rahul@sayra.dev)! Okay, now that you have some context, let's get into the post!
+
+**In this post:**
+
+1. [A quick recap](#a-quick-recap)
+2. [Building a real-world test](#building-a-real-world-test)
+3. [The reality check](#the-reality-check)
+4. [What I tried](#what-i-tried)
+5. [Training M2](#training-m2)
+6. [So how well does M2 actually do?](#so-how-well-does-m2-actually-do)
+7. [Where it still struggles](#where-it-still-struggles)
+8. [The app](#the-app)
+9. [What's next](#whats-next)
+
+## A quick recap
+
+If you're new here, you probably want to start with [Part 1](https://www.rahulduggal.me/writings/dysarthric-speech-part-1), [Part 2](https://www.rahulduggal.me/writings/dysarthric-speech-part-2) and [Part 3](https://www.rahulduggal.me/writings/dysarthric-speech-part-3) to get up to speed on my progress and what it is that I have been working on lately. But the TL;DR: I'm building an app that takes the slurred or atypical speech of someone with dysarthria and turns it into clear, understandable speech. The foundation for that is a speech recognition model that can actually *understand* dysarthric speech.
+
+In Part 3, I finally got access to the [Speech Accessibility Project (SAP)](https://speechaccessibilityproject.beckman.illinois.edu/) dataset and fine-tuned NVIDIA's Parakeet on it for 20 passes. I'll call that the "Part 3 model" here. It was by far the best model I'd trained.
+
+But almost everything I knew about it came from SAP, where people mostly read prompts and voice-assistant commands into a fairly controlled setup. That's not how people will use the app. They'll be in a kitchen, on a phone, with a TV on in the background, saying whatever they want to say. So at the end of Part 3, I said I was building a test set from real-world speech. This post summarizes the progress I have made from where I left off in Part 3.
+
+## Building a real-world test
+
+There are a lot of public YouTube videos of people with dysarthria telling their stories: living with ALS, recovering from a stroke, growing up with cerebral palsy. They're recorded on phones and laptops, in real rooms, or outside. It's about as far from the SAP dataset as you can get.
+
+So I collected clips from these videos and split them by person:
+
+| | speech | people |
+|---|---|---|
+| training | ~16 hours | 505 |
+| validation | 0.7 hours | 22 |
+| **test** | **2.3 hours** | **65** |
+
+Nobody in the test set appears in training.
+
+One important thing to know about this test: **the transcripts weren't written by people.** I used an OpenAI model (GPT-6.3 Astra) to transcribe the clips, for both training and testing, since transcribing all of this by hand wasn't realistic, and I've only checked a small number of them myself. Wherever that model couldn't make out a word, I left the clip out of the scoring. That means two things:
+
+- Some of the "right answers" are probably wrong (I am working on getting a more accurate transcribed real-world dataset).
+- There are very few severe clips, as almost half of them had at least one unclear word.
+
+So please read the real-world numbers in this post as a way to compare models against each other, not as an exact measure of how often they're right. This will improve as I improve the underlying accuracy of the transcription of the real-world dataset (I might need to run a paid study with a few grad students 😊).
+
+## The reality check
+
+Here's what happened when I ran the model from Part 3 on both tests (WER, averaged per person, lower is better):
+
+| | SAP test speakers | real-world videos |
+|---|---|---|
+| Whisper (out of the box) | 23.7 | **13.9** |
+| Part 3 model | **8.6** | 14.5 |
+
+On SAP, my model makes about a third of the errors Whisper does. On real-world videos, they're basically tied. All of that training, and on these videos it wasn't doing any better than a model you can download for free. 🤦‍♂️
+
+It makes sense when you think about it. The model had never heard a phone microphone, an echoey room, or much long, free-flowing conversation. It learned dysarthric speech, but it learned it *in SAP's setup*.
+
+## What I tried
+
+I didn't want to spend hundreds of dollars on a full training run just to test a guess. So I ran a handful of short experiments first. Each one starts from the Part 3 model and trains it for three more small passes on a different mix of data, for around $40-50 a run.
+
+![Word error on real-world YouTube speech, by experiment](/images/blog/fig_m2_youtube.png)
+
+### Attempt 1: make SAP messier
+
+My first thought was to see if I could get there with SAP alone. I added background noise, music, room echo and phone-call quality to half of the SAP clips. I also added 44 hours of long recordings, mostly conversation, that I'd left out in Part 3 because the clips were too long to train on.
+
+This helped in noise: on SAP clips with background noise added, the error went from 12.5% to 11.6%. But on the real-world videos it only went from 14.5% to 13.8%, which is not that significant. Making clean recordings *sound* messy isn't the same as the real thing.
+
+### Attempt 2: add real-world speech (the win)
+
+Next, I kept everything from Attempt 1 and made YouTube speech 25% of what the model hears. I only had about 16 hours of it, compared to almost 600 hours of SAP.
+
+Real-world error dropped from 14.5% to **10.0%**, and it stayed level on SAP (8.6% to 8.7%). It was better for 51 of the 65 people, and worse for 7.
+
+Okay, so this made me believe we are clearly headed in the right direction. I also tried 50% YouTube, but it did no better (10.6%).
+
+### Attempt 3: slower speech and cleaner transcripts
+
+Dysarthric speech is often slow, so I tried slowing the training clips down further (to as low as 0.8x). I also made the noise gentler, and cleaned up some messy training transcripts.
+
+The clean-up fixed a funny little bug, where the model would occasionally write out a stray piece of transcript formatting that nobody had said. But overall it was no better (10.4%), and severe speakers, who I was hoping it would help, didn't move at all.
+
+## Training M2
+
+So the above attempts were a cheap way for me to see what direction would be promising in pursuing. If we really wanted the model to show significant improvements, I of course should fine-tune it from the base model (parakeet-tdt-1.1b), which is what I did for M2.
+
+I fine-tuned it on: **about 605 hours of real dysarthric speech from 1,220 people**, SAP and YouTube together, with the noise and the cleaned-up transcripts from above.
+
+The other change was *how often* the model hears each kind of speech. In Part 3, every clip was played 20 times, and since SAP is mostly voice-assistant commands, that's mostly what the model heard. This time I weighted it:
+
+| | Part 3 model | M2 |
+|---|---|---|
+| voice-assistant commands | 61% | 40% |
+| conversation | 24% | 35% |
+| reading and single words | 15% | 15% |
+| real-world YouTube speech | 0% | 10% |
+
+*(Share of the audio each model hears during training.)*
+
+I also played the moderate and severe speakers' clips more often than the mild ones. Then I finished with a few short passes on a mix with 25% YouTube, like in Attempt 2.
+
+The full run took about 8.6 hours on 8 H100 GPUs, roughly **$315**. That's about half of what the Part 3 model cost.
+
+## So how well does M2 actually do?
+
+| WER, lower is better | Whisper | Part 3 model | M2 |
+|---|---|---|---|
+| real-world videos (65 people) | 13.9 | 14.5 | **9.4** |
+| SAP with background noise (224 people) | 42.9 | 12.5 | **11.2** |
+| SAP (224 people) | 23.7 | **8.6** | 8.9 |
+| TORGO sentences (8 people) | 31.3 | **24.5** | 26.0 |
+| typical speech | **1.5** | 1.7 | 1.7 |
+
+On real-world speech, M2 makes about a third fewer errors than both the Part 3 model and Whisper. And it's better at every severity level:
+
+![Real-world word error by severity](/images/blog/fig_m2_by_severity.png)
+
+WER also treats every word the same, and that's not really what matters in a conversation. If the model writes "a" instead of "the", nobody cares. If it drops the word "not", that's a big problem. So I started measuring something else too: **would a reader still get what the person meant?** An AI model compares each transcript with the reference and makes the call.
+
+| meaning kept, higher is better | Whisper | Part 3 model | M2 |
+|---|---|---|---|
+| real-world videos | 78.5% | 73.8% | **87.0%** |
+
+To be fair to Attempt 2 (this surprised me a bit as it went against my intuition), M2 isn't a huge jump over it. It's a bit better on real-world speech (9.4% vs 10.0%) and in noise, and a bit worse on SAP (8.9% vs 8.7%), and the real-world difference could just be luck.
+
+## Where it still struggles
+
+**Severe speech.** This is still the biggest gap. M2 gets 18% of words wrong for severe speakers on real-world videos, but that's only 8 people, and the hardest clips aren't counted. On SAP's severe speakers it's at about 25%, slightly *worse* than the Part 3 model (and that's only 6 people). I also went looking for more severe speech: I searched through about 12,700 more YouTube titles, had GPT-6.3 Astra listen to samples from the most promising ones, and came out with one hour of usable speech. Only 8 minutes of it was severe. This is because a lot of the speech was too unclear or too short to transcribe. This is a future direction I am exploring, specifically curating some sort of paid data labeling task to get more accurate transcriptions from YouTube videos, containing dysarthric speech.
+
+## The app
+
+So after getting the model to a pretty decent place, I put it into the Sayra app, which is now on the [App Store](https://apps.apple.com/us/app/sayra-speech/id6845903233). It's completely free, and M2 is the model behind it.
+
+You can see it working on real dysarthric speech in [this video](https://www.youtube.com/watch?v=NS3908c99IM), and there are more demos at [sayra.dev](https://www.sayra.dev/#demos).
+
+It still makes mistakes, especially with severe speech, which is exactly why I want to get it in front of real people.
+
+## What's next
+
+**1. Real-world testing with clinics, starting in January.** This is the one I'm most excited about. Everything in this post is measured on recordings. I want to know what happens when someone uses it to order a coffee or talk to their family.
+
+**2. Synthetic speech.** Since real recordings of severe speech are so hard to find, I want to test whether computer-generated dysarthric speech can fill some of that gap, for severe speakers especially.
+
+**3. Hardware.** I've mostly been asking how to build a better model. But maybe a better *signal* helps more: a microphone closer to the mouth, or a camera that can see the lips. It's very early, and I'm just starting to think this through and potentially develop some sort of prototype here.
+
+**4. A test set checked by people.** I want real-world transcripts written by humans, so I can trust these numbers a lot more. This should also further expand the real-world dataset used in training, which should further improve the model.
+
+There's still a long way to go here and this is really just the start. If you made it all the way here to the end, thank you so much for reading and supporting me on this journey!
+
+**p.s. if you're a speech-language pathologist, clinic or researcher in this space, or someone living with dysarthria, [try Sayra](https://apps.apple.com/us/app/sayra-speech/id6845903233) and tell me what you think! I'm setting up testing for January, and I'd love to hear from you. Feel free to send me a message at [rahul@sayra.dev](mailto:rahul@sayra.dev).**
+
+*Thanks to the [Speech Accessibility Project](https://speechaccessibilityproject.beckman.illinois.edu/) at the University of Illinois for making their dataset available, and to everyone who shares their story publicly. No SAP recordings or transcripts appear in this post.*
