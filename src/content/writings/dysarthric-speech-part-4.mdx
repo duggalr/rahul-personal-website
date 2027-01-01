@@ -5,7 +5,7 @@ summary: "My best model did great on research recordings, and then did no better
 draft: false
 ---
 
-**TL;DR.** [Sayra is now live on the App Store!](https://apps.apple.com/us/app/sayra-speech/id6845903233) 🎉 It's an app for iPhone and iPad that turns dysarthric speech into clear text and speech, and it runs on M2, the model this post is about. In [Part 3](https://www.rahulduggal.me/writings/dysarthric-speech-part-3), my best model did really well on research recordings. Then I tested it on real-world videos from YouTube, and it was no better than Whisper out of the box (14.5% vs 13.9% word error rate<sup>[\[WER\]](https://www.rahulduggal.me/writings/dysarthric-speech-part-3#appendix-a-what-word-error-rate-wer-means)</sup>). After a few more rounds of experiments, M2 brings that down to **9.4%**, on 65 people it never heard in training. In this post I walk through how I got there: what worked, what didn't, and where it still struggles. Here's [a video of the app on real dysarthric speech](https://www.youtube.com/watch?v=NS3908c99IM).
+**TL;DR.** [Sayra is now live on the App Store!](https://apps.apple.com/us/app/sayra-speech/id6845903233) 🎉 It's an app for iPhone and iPad that turns dysarthric speech into clear text and speech, and it runs on M2, the model this post is about. In [Part 3](https://www.rahulduggal.me/writings/dysarthric-speech-part-3), my best model did really well on research recordings. Then I tested it on real-world videos from YouTube, and it was no better than Whisper out of the box (14.5% vs 13.9% word error rate<sup>[\[WER\]](#appendix-what-word-error-rate-wer-means)</sup>). After a few more rounds of experiments, M2 brings that down to **9.4%**, on 65 people it never heard in training. In this post I walk through how I got there: what worked, what didn't, and where it still struggles. Here's [a video of the app on real dysarthric speech](https://www.youtube.com/watch?v=NS3908c99IM).
 
 **I'm starting real-world testing with clinics in January.** If you're an SLP, clinic or researcher in this space, or someone living with dysarthria, try the app and email me at [rahul@sayra.dev](mailto:rahul@sayra.dev)! Okay, now that you have some context, let's get into the post!
 
@@ -20,6 +20,7 @@ draft: false
 7. [Where it still struggles](#where-it-still-struggles)
 8. [The app](#the-app)
 9. [What's next](#whats-next)
+10. [Appendix: what word error rate (WER) means](#appendix-what-word-error-rate-wer-means)
 
 ## A quick recap
 
@@ -159,3 +160,26 @@ There's still a long way to go here and this is really just the start. If you ma
 **p.s. if you're a speech-language pathologist, clinic or researcher in this space, or someone living with dysarthria, [try Sayra](https://apps.apple.com/us/app/sayra-speech/id6845903233) and tell me what you think! I'm setting up testing for January, and I'd love to hear from you. Feel free to send me a message at [rahul@sayra.dev](mailto:rahul@sayra.dev).**
 
 *Thanks to the [Speech Accessibility Project](https://speechaccessibilityproject.beckman.illinois.edu/) at the University of Illinois for making their dataset available, and to everyone who shares their story publicly. No SAP recordings or transcripts appear in this post.*
+
+---
+
+## Appendix: what word error rate (WER) means
+
+Word error rate is the standard way to score speech recognition. You line up what the model wrote against what the person actually said, and count the words it got wrong:
+
+- **Substitutions**: a word replaced by a different one
+- **Deletions**: a word the model missed
+- **Insertions**: an extra word the model added
+
+Add those up and divide by the number of words the person actually said. Lower is better, and 0% means a perfect transcript.
+
+For example, say someone says "set a timer for ten minutes" (6 words) and the model writes "set timer for tan minutes now":
+
+| | |
+|---|---|
+| Said | set **a** timer for **ten** minutes |
+| Model wrote | set timer for **tan** minutes **now** |
+
+That's one deletion ("a"), one substitution ("ten" became "tan"), and one insertion ("now"). Three errors over six words is a **50% word error rate**.
+
+It's the standard measure because it's simple, it works the same way for any model, and almost every speech recognition paper and benchmark reports it.
